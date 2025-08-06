@@ -23,6 +23,7 @@ import sys
 from utils.upload_service import UploadService
 from utils.webhook_service import WebhookService
 from utils.meeting_service import MeetingService
+from utils.meeting_processor_service import MeetingProcessorService
 from utils.video_processor import VideoProcessor
 from utils.database_service import DatabaseService
 
@@ -51,6 +52,7 @@ def create_app():
     upload_service = UploadService()
     webhook_service = WebhookService()
     meeting_service = MeetingService()
+    meeting_processor_service = MeetingProcessorService()
     video_processor = VideoProcessor()
     db_service = DatabaseService()
     
@@ -96,7 +98,64 @@ def create_app():
         - 413: File too large
         - 500: Server error
         """
-        return upload_service.handle_video_upload(request)
+        # Process the upload asynchronously
+        import asyncio
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        
+        try:
+            result, status_code = loop.run_until_complete(
+                upload_service.handle_video_upload(request)
+            )
+            return result, status_code
+        finally:
+            loop.close()
+    
+    # Meeting ID Processing Routes
+    @app.route('/api/process-meeting', methods=['POST'])
+    def process_meeting():
+        """
+        Process meeting ID to fetch transcript from Supabase
+        
+        Expected JSON payload:
+        {
+            "meeting_id": "uuid",
+            "organization_id": "uuid"
+        }
+        
+        Returns:
+        - 200: Processing started successfully
+        - 400: Invalid request or meeting ID
+        - 404: Meeting not found in Supabase
+        - 500: Server error
+        """
+        try:
+            data = request.get_json()
+            if not data:
+                return jsonify({'error': 'No data provided'}), 400
+            
+            meeting_id = data.get('meeting_id')
+            organization_id = data.get('organization_id')
+            
+            if not meeting_id or not organization_id:
+                return jsonify({'error': 'meeting_id and organization_id are required'}), 400
+            
+            # Process the meeting ID asynchronously
+            import asyncio
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            
+            try:
+                result, status_code = loop.run_until_complete(
+                    meeting_processor_service.process_meeting_id(meeting_id, organization_id)
+                )
+                return jsonify(result), status_code
+            finally:
+                loop.close()
+                
+        except Exception as e:
+            logger.error(f"Error processing meeting: {str(e)}")
+            return jsonify({'error': 'Internal server error'}), 500
     
     @app.route('/api/upload/status/<meeting_id>', methods=['GET'])
     def get_processing_status(meeting_id):
@@ -117,7 +176,7 @@ def create_app():
     @app.route('/api/webhook', methods=['POST'])
     def webhook_handler():
         """
-        Make.com webhook handler
+        Universal Make.com webhook handler (handles both flows)
         
         Expected JSON payload:
         {
@@ -125,6 +184,63 @@ def create_app():
             "video_id": "uuid", 
             "step": "transcription_complete|blog_generation_complete|facebook_post_complete|processing_error",
             "data": {...},
+            "error": "error message" (optional)
+        }
+        
+        Returns:
+        - 200: Webhook processed successfully
+        - 400: Invalid payload
+        - 500: Server error
+        """
+        return webhook_service.handle_webhook(request)
+    
+    @app.route('/api/webhook/video-upload', methods=['POST'])
+    def video_upload_webhook_handler():
+        """
+        Video Upload Flow webhook handler
+        
+        This endpoint is specifically for the video upload flow:
+        1. Video uploaded to Cloudinary
+        2. Assembly AI processes video
+        3. OpenAI generates blog and images
+        4. Facebook posting
+        
+        Expected JSON payload:
+        {
+            "meeting_id": "uuid",
+            "video_id": "uuid", 
+            "step": "transcription_complete|blog_generation_complete|facebook_post_complete|processing_error",
+            "data": {...},
+            "error": "error message" (optional)
+        }
+        
+        Returns:
+        - 200: Webhook processed successfully
+        - 400: Invalid payload
+        - 500: Server error
+        """
+        return webhook_service.handle_webhook(request)
+    
+    @app.route('/api/webhook/meeting-id', methods=['POST'])
+    def meeting_id_webhook_handler():
+        """
+        Meeting ID Flow webhook handler
+        
+        This endpoint is specifically for the meeting ID flow:
+        1. Transcript fetched from Supabase
+        2. OpenAI generates blog and images
+        3. Facebook posting
+        
+        Expected JSON payload:
+        {
+            "meeting_id": "uuid",
+            "step": "transcription_complete|blog_generation_complete|facebook_post_complete|processing_error",
+            "data": {
+                "transcript": "...",
+                "summary": "...",
+                "source": "supabase",
+                "supabase_meeting_id": "uuid"
+            },
             "error": "error message" (optional)
         }
         

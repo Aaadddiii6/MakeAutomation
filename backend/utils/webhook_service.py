@@ -27,6 +27,7 @@ from flask import request, jsonify
 import logging
 import asyncio
 from typing import Dict, Any, Tuple
+from datetime import datetime
 
 from db import get_db_client
 
@@ -81,6 +82,7 @@ class WebhookService:
             
             try:
                 if step == 'transcription_complete':
+                    # Handle both video upload and meeting ID flows
                     loop.run_until_complete(self._handle_transcription_complete(meeting_id, video_id, data))
                     
                 elif step == 'blog_generation_complete':
@@ -142,34 +144,45 @@ class WebhookService:
                 'error': f'Invalid step: {webhook_data["step"]}. Valid steps: {", ".join(valid_steps)}'
             }
         
-        # Check for video_id when needed
+        # Check for video_id when needed (only for video upload flow)
         if webhook_data['step'] in ['transcription_complete', 'processing_error']:
-            if 'video_id' not in webhook_data or not webhook_data['video_id']:
+            # Check if this is a video upload flow (has video_id) or meeting ID flow (has source)
+            if 'video_id' not in webhook_data and 'source' not in webhook_data.get('data', {}):
                 return {
                     'is_valid': False,
-                    'error': 'video_id is required for this step'
+                    'error': 'Either video_id or data.source is required for this step'
+                }
+            
+            # If it's a video upload flow, video_id is required
+            if 'video_id' in webhook_data and not webhook_data['video_id']:
+                return {
+                    'is_valid': False,
+                    'error': 'video_id is required for video upload flow'
                 }
         
         return {'is_valid': True}
     
-    async def _handle_transcription_complete(self, meeting_id: str, video_id: str, data: Dict[str, Any]) -> None:
+    async def _handle_transcription_complete(self, meeting_id: str, video_id: str = None, data: Dict[str, Any] = None) -> None:
         """
         Handle transcription completion
         
         Args:
             meeting_id: Meeting ID
-            video_id: Video ID
+            video_id: Video ID (optional for meeting ID flow)
             data: Transcription data containing transcript and summary
         """
         try:
+            data = data or {}
             transcript = data.get('transcript', '')
             summary = data.get('summary', '')
+            source = data.get('source', 'video_upload')
             
             # Update meeting with transcript and summary
             await self._update_meeting_transcript(meeting_id, transcript, summary)
             
-            # Update video processing status
-            await self._update_video_processing_status(video_id, 'transcribed')
+            # Update video processing status only for video upload flow
+            if video_id and source == 'video_upload':
+                await self._update_video_processing_status(video_id, 'transcribed')
             
             # Log processing step
             await self._log_processing_step(
@@ -178,11 +191,13 @@ class WebhookService:
                 'completed',
                 {
                     'transcript_length': len(transcript),
-                    'summary_length': len(summary)
+                    'summary_length': len(summary),
+                    'source': source,
+                    'video_id': video_id
                 }
             )
             
-            logger.info(f"Transcription completed for meeting: {meeting_id}")
+            logger.info(f"Transcription completed for meeting: {meeting_id} (source: {source})")
             
         except Exception as e:
             logger.error(f"Error handling transcription complete: {str(e)}")
@@ -211,6 +226,16 @@ class WebhookService:
             # Store blog post
             blog_post = await self._store_blog_post(blog_data)
             
+            # Store generated image/poster if provided
+            if data.get('image_url') or data.get('poster_url'):
+                await self._store_generated_image(
+                    meeting_id, 
+                    blog_post['id'], 
+                    data.get('image_url') or data.get('poster_url'),
+                    data.get('image_prompt', ''),
+                    data.get('image_type', 'poster')
+                )
+            
             # Log processing step
             await self._log_processing_step(
                 meeting_id,
@@ -218,7 +243,8 @@ class WebhookService:
                 'completed',
                 {
                     'blog_id': blog_post['id'],
-                    'title': blog_data['title']
+                    'title': blog_data['title'],
+                    'image_generated': bool(data.get('image_url') or data.get('poster_url'))
                 }
             )
             
@@ -240,6 +266,7 @@ class WebhookService:
             blog_id = data.get('blog_id')
             facebook_post_id = data.get('facebook_post_id')
             facebook_post_url = data.get('facebook_post_url')
+            image_url = data.get('image_url')
             
             # Update blog post with Facebook details
             await self._update_blog_post_facebook(
@@ -247,6 +274,10 @@ class WebhookService:
                 facebook_post_id,
                 facebook_post_url
             )
+            
+            # Update poster/image with Facebook posting info if image was used
+            if image_url:
+                await self._update_poster_facebook_status(meeting_id, blog_id, image_url)
             
             # Log processing step
             await self._log_processing_step(
@@ -256,7 +287,8 @@ class WebhookService:
                 {
                     'blog_id': blog_id,
                     'facebook_post_id': facebook_post_id,
-                    'facebook_post_url': facebook_post_url
+                    'facebook_post_url': facebook_post_url,
+                    'image_used': bool(image_url)
                 }
             )
             
@@ -266,25 +298,29 @@ class WebhookService:
             logger.error(f"Error handling Facebook post complete: {str(e)}")
             raise
     
-    async def _handle_processing_error(self, meeting_id: str, video_id: str, error: str) -> None:
+    async def _handle_processing_error(self, meeting_id: str, video_id: str = None, error: str = None) -> None:
         """
         Handle processing errors
         
         Args:
             meeting_id: Meeting ID
-            video_id: Video ID
+            video_id: Video ID (optional for meeting ID flow)
             error: Error message
         """
         try:
-            # Update video processing status
-            await self._update_video_processing_status(video_id, 'error')
+            # Update video processing status only for video upload flow
+            if video_id:
+                await self._update_video_processing_status(video_id, 'error')
             
             # Log processing step
             await self._log_processing_step(
                 meeting_id,
                 'error',
                 'failed',
-                {'error_message': error}
+                {
+                    'error_message': error,
+                    'video_id': video_id
+                }
             )
             
             logger.error(f"Processing error for meeting {meeting_id}: {error}")
@@ -312,17 +348,13 @@ class WebhookService:
             raise
     
     async def _update_video_processing_status(self, video_id: str, status: str) -> Dict[str, Any]:
-        """Update video processing status"""
+        """Update video processing status - Note: meeting_videos table doesn't have processing_status"""
         try:
-            update_data = {'processing_status': status}
-            response = self.db_client.table('video_files').update(update_data).eq('id', video_id).execute()
-            if response.data:
-                logger.info(f"Updated video processing status: {video_id} -> {status}")
-                return response.data[0]
-            else:
-                raise Exception("Failed to update video processing status")
+            # Since meeting_videos table doesn't have processing_status, we'll just log it
+            logger.info(f"Video processing status update requested: {video_id} -> {status}")
+            return {'status': 'logged'}
         except Exception as e:
-            logger.error(f"Error updating video processing status: {str(e)}")
+            logger.error(f"Error logging video processing status: {str(e)}")
             raise
     
     async def _store_blog_post(self, blog_data: Dict[str, Any]) -> Dict[str, Any]:
@@ -343,8 +375,7 @@ class WebhookService:
         try:
             update_data = {
                 'facebook_post_id': facebook_post_id,
-                'facebook_post_url': facebook_post_url,
-                'facebook_post_status': 'posted'
+                'facebook_post_url': facebook_post_url
             }
             response = self.db_client.table('blog_posts').update(update_data).eq('id', blog_id).execute()
             if response.data:
@@ -356,21 +387,32 @@ class WebhookService:
             logger.error(f"Error updating blog post Facebook details: {str(e)}")
             raise
     
-    async def _log_processing_step(self, meeting_id: str, step: str, status: str, details: Dict[str, Any] = None) -> Dict[str, Any]:
-        """Log a processing step"""
+    async def _store_generated_image(self, meeting_id: str, blog_id: str, image_url: str, generation_prompt: str = '', image_type: str = 'poster') -> Dict[str, Any]:
+        """Store generated image/poster - Note: posters table doesn't exist in current schema"""
         try:
-            log_data = {
-                'meeting_id': meeting_id,
-                'step': step,
-                'status': status,
-                'details': details or {}
-            }
-            response = self.db_client.table('processing_logs').insert(log_data).execute()
-            if response.data:
-                logger.info(f"Logged processing step: {meeting_id} - {step} - {status}")
-                return response.data[0]
-            else:
-                raise Exception("Failed to log processing step")
+            # Since posters table doesn't exist, we'll just log it
+            logger.info(f"Generated image for meeting {meeting_id}: {image_url}")
+            return {'status': 'logged', 'image_url': image_url}
+        except Exception as e:
+            logger.error(f"Error logging generated image: {str(e)}")
+            raise
+    
+    async def _update_poster_facebook_status(self, meeting_id: str, blog_id: str, image_url: str) -> Dict[str, Any]:
+        """Update poster with Facebook posting status - Note: posters table doesn't exist"""
+        try:
+            # Since posters table doesn't exist, we'll just log it
+            logger.info(f"Poster Facebook status update for meeting {meeting_id}: {image_url}")
+            return {'status': 'logged'}
+        except Exception as e:
+            logger.error(f"Error logging poster Facebook status: {str(e)}")
+            raise
+    
+    async def _log_processing_step(self, meeting_id: str, step: str, status: str, details: Dict[str, Any] = None) -> Dict[str, Any]:
+        """Log a processing step - Note: processing_logs table doesn't exist in current schema"""
+        try:
+            # Since processing_logs table doesn't exist, we'll just log it
+            logger.info(f"Processing step: {meeting_id} - {step} - {status} - {details}")
+            return {'status': 'logged'}
         except Exception as e:
             logger.error(f"Error logging processing step: {str(e)}")
             raise 

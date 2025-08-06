@@ -51,8 +51,10 @@ class UploadService:
         self.file_manager = FileManager()
         self.db_client = get_db_client()
         self.cloudinary_service = CloudinaryService()
+        # Use video upload specific webhook URL if available, fallback to universal webhook
+        self.webhook_url = os.getenv('MAKE_VIDEO_UPLOAD_WEBHOOK_URL') or os.getenv('MAKE_WEBHOOK_URL')
     
-    def handle_video_upload(self, request_obj: request) -> Tuple[Dict[str, Any], int]:
+    async def handle_video_upload(self, request_obj: request) -> Tuple[Dict[str, Any], int]:
         """
         Handle video file upload
         
@@ -76,26 +78,18 @@ class UploadService:
             file_data = self._process_file_upload(request_obj)
             
             # Create database records
-            meeting_data, video_data = self._create_database_records(file_data, request_obj)
+            meeting_data, video_data = await self._create_database_records(file_data, request_obj)
             
             # Trigger automation webhook
-            self._trigger_webhook(meeting_data, video_data, file_data)
-            
-            # Update processing status
-            self._update_processing_status(video_data['id'], 'processing')
-            
-            # Log processing step
-            self._log_processing_step(meeting_data['id'], 'upload', 'completed', {
-                'file_size': file_data['file_size'],
-                'duration': file_data['duration']
-            })
+            await self._trigger_webhook(meeting_data, video_data, file_data)
             
             return jsonify({
                 'success': True,
                 'message': 'Video uploaded successfully',
-                'meeting_id': meeting_data['id'],
-                'video_id': video_data['id'],
-                'processing_status': 'processing'
+                'data': {
+                    'meeting_id': meeting_data['id'],
+                    'title': meeting_data['title']
+                }
             }), 200
             
         except Exception as e:
@@ -166,7 +160,7 @@ class UploadService:
             'resolution': validation_result.get('resolution')
         }
     
-    def _create_database_records(self, file_data: Dict[str, Any], request_obj: request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    async def _create_database_records(self, file_data: Dict[str, Any], request_obj: request) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         """
         Create meeting and video records in database
         
@@ -179,41 +173,30 @@ class UploadService:
         """
         # Get form data
         meeting_title = request_obj.form.get('meeting_title', 'Untitled Meeting')
-        meeting_date = request_obj.form.get('meeting_date', datetime.now().isoformat())
         organization_id = request_obj.form.get('organization_id', 'default')
         
         # Create meeting record
         meeting_data = {
             'id': str(uuid.uuid4()),
             'title': meeting_title,
-            'meeting_date': meeting_date,
             'organization_id': organization_id,
-            'transcription_status': 'pending',
+            'meeting_code': f"MEET_{str(uuid.uuid4())[:8]}",
+            'scheduled_at': datetime.now().isoformat(),
+            'description': request_obj.form.get('meeting_description', ''),
             'created_at': datetime.now().isoformat()
         }
         
-        # Create video file record
+        # Create video record (will be updated after Cloudinary upload)
         video_data = {
-            'id': str(uuid.uuid4()),
             'meeting_id': meeting_data['id'],
-            'file_name': file_data['filename'],  # Changed from 'filename' to 'file_name'
             'original_filename': file_data['original_filename'],
-            'file_path': file_data['file_path'],
-            'file_size': file_data['file_size'],
-            'duration': file_data['duration'],
-            'processing_status': 'pending',
-            'created_at': datetime.now().isoformat()
+            'drive_share_link': '',  # Will be updated with Cloudinary URL
+            'uploaded_at': datetime.now().isoformat()
         }
         
         # Store in database
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        
-        try:
-            meeting = loop.run_until_complete(self._create_meeting_record(meeting_data))
-            video_file = loop.run_until_complete(self._create_video_record(video_data))
-        finally:
-            loop.close()
+        meeting = await self._create_meeting_record(meeting_data)
+        video_file = await self._create_video_record(video_data)
         
         return meeting, video_file
     
@@ -233,9 +216,9 @@ class UploadService:
     async def _create_video_record(self, video_data: Dict[str, Any]) -> Dict[str, Any]:
         """Create video record in database"""
         try:
-            response = self.db_client.table('video_files').insert(video_data).execute()
+            response = self.db_client.table('meeting_videos').insert(video_data).execute()
             if response.data:
-                logger.info(f"Created video record: {response.data[0]['id']}")
+                logger.info(f"Created video record for meeting: {video_data['meeting_id']}")
                 return response.data[0]
             else:
                 raise Exception("Failed to create video record")
@@ -243,7 +226,7 @@ class UploadService:
             logger.error(f"Error creating video record: {str(e)}")
             raise
     
-    def _trigger_webhook(self, meeting_data: Dict[str, Any], video_data: Dict[str, Any], file_data: Dict[str, Any]) -> None:
+    async def _trigger_webhook(self, meeting_data: Dict[str, Any], video_data: Dict[str, Any], file_data: Dict[str, Any]) -> None:
         """Trigger Make.com webhook for automation"""
         try:
             # Upload video to Cloudinary first
@@ -261,13 +244,13 @@ class UploadService:
             else:
                 video_url = cloudinary_result['cloudinary_url']
                 logger.info(f"Video uploaded to Cloudinary: {cloudinary_result['cloudinary_id']}")
+                
+                # Update video record with Cloudinary URL
+                await self._update_video_cloudinary_url(meeting_data['id'], cloudinary_result['cloudinary_url'], cloudinary_result['cloudinary_id'])
             
             webhook_data = {
                 'meeting_id': meeting_data['id'],
-                'video_id': video_data['id'],
                 'video_url': video_url,  # Cloudinary URL for Assembly AI
-                'file_path': file_data['file_path'],
-                'filename': file_data['filename'],
                 'meeting_title': meeting_data['title'],
                 'organization_id': meeting_data['organization_id'],
                 'cloudinary_id': cloudinary_result.get('cloudinary_id'),
@@ -275,10 +258,10 @@ class UploadService:
             }
             
             webhook_response = requests.post(
-                os.getenv('MAKE_WEBHOOK_URL'),
+                self.webhook_url,
                 json=webhook_data,
                 headers={'Content-Type': 'application/json'},
-                timeout=30
+                timeout=300
             )
             
             if webhook_response.status_code != 200:
@@ -290,30 +273,18 @@ class UploadService:
             logger.error(f"Error triggering webhook: {str(e)}")
             # Don't raise exception - webhook failure shouldn't fail upload
     
-    async def _update_processing_status(self, video_id: str, status: str) -> None:
-        """Update video processing status"""
+    async def _update_video_cloudinary_url(self, meeting_id: str, cloudinary_url: str, cloudinary_id: str) -> None:
+        """Update video record with Cloudinary URL"""
         try:
-            update_data = {'processing_status': status}
-            response = self.db_client.table('video_files').update(update_data).eq('id', video_id).execute()
-            if response.data:
-                logger.info(f"Updated video processing status: {video_id} -> {status}")
-            else:
-                logger.warning(f"Failed to update video processing status: {video_id}")
-        except Exception as e:
-            logger.error(f"Error updating processing status: {str(e)}")
-    
-    async def _log_processing_step(self, meeting_id: str, step: str, status: str, details: Dict[str, Any] = None) -> None:
-        """Log processing step"""
-        try:
-            log_data = {
-                'meeting_id': meeting_id,
-                'step': step,
-                'status': status,
-                'details': details or {},
-                'created_at': datetime.now().isoformat()
+            update_data = {
+                'drive_share_link': cloudinary_url
             }
-            response = self.db_client.table('processing_logs').insert(log_data).execute()
+            response = self.db_client.table('meeting_videos').update(update_data).eq('meeting_id', meeting_id).execute()
             if response.data:
-                logger.info(f"Logged processing step: {meeting_id} - {step} - {status}")
+                logger.info(f"Updated video with Cloudinary URL: {meeting_id}")
+            else:
+                logger.warning(f"Failed to update video Cloudinary URL: {meeting_id}")
         except Exception as e:
-            logger.error(f"Error logging processing step: {str(e)}") 
+            logger.error(f"Error updating video Cloudinary URL: {str(e)}")
+    
+ 

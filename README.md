@@ -1,6 +1,15 @@
-# Video-to-Blog Automation System (Python/Flask)
+# Content Generation Automation System (Python/Flask)
 
-A comprehensive system that automates the conversion of uploaded videos (specifically long Zoom meeting videos) into blog posts and posts them to Facebook pages. Built with Python Flask, Supabase, and Make.com automation.
+A comprehensive system that automates the conversion of videos and meeting transcripts into blog posts and social media content. Built with Python Flask, Supabase, and Make.com automation.
+
+## 🎯 Dual Flow Support
+
+The system now supports two different workflows:
+
+1. **Video Upload Flow**: Upload video → Cloudinary → Assembly API → OpenAI → Facebook
+2. **Meeting ID Flow**: Meeting ID → Supabase → OpenAI → Facebook
+
+Users can choose between uploading a video file or providing a meeting ID to fetch existing transcripts from Supabase.
 
 ## 🚀 System Architecture
 
@@ -43,7 +52,9 @@ MakeAutomation/
     └── deploy.sh                 # Deployment script
 ```
 
-## 🔄 Complete Workflow
+## 🔄 Complete Workflows
+
+### Video Upload Flow
 
 1. **Video Upload**: User uploads video through web interface
 2. **Local Storage**: Video saved to server's local storage (cost-effective)
@@ -53,6 +64,16 @@ MakeAutomation/
 6. **OpenAI Processing**: Transcript converted to blog content
 7. **Facebook Post**: Blog posted to Facebook page via Graph API
 8. **Status Updates**: Progress tracked and logged in database
+
+### Meeting ID Flow
+
+1. **Meeting ID Input**: User provides meeting ID from Supabase
+2. **Supabase Fetch**: System fetches transcript from Supabase
+3. **Database Record**: Meeting record created/updated in local database
+4. **Make.com Trigger**: Webhook triggers content generation workflow
+5. **OpenAI Processing**: Transcript converted to blog content
+6. **Facebook Post**: Blog posted to Facebook page via Graph API
+7. **Status Updates**: Progress tracked and logged in database
 
 ## 🛠️ Setup Instructions
 

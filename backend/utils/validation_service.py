@@ -90,10 +90,7 @@ class ValidationService:
             if not organization_id or len(organization_id.strip()) == 0:
                 return False, "Organization ID is required"
             
-            # Validate meeting_date (optional but if provided, should be valid)
-            meeting_date = data.get('meeting_date')
-            if meeting_date and not self._is_valid_date_format(meeting_date):
-                return False, "Invalid meeting date format"
+
             
             return True, None
             

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Video Upload - Blog Automation</title>
+    <title>Content Generation - Blog Automation</title>
     <style>
       * {
         margin: 0;
@@ -26,7 +26,7 @@
         border-radius: 20px;
         box-shadow: 0 20px 40px rgba(0, 0, 0, 0.1);
         padding: 40px;
-        max-width: 600px;
+        max-width: 700px;
         width: 100%;
       }
 
@@ -44,6 +44,38 @@
       .header p {
         color: #666;
         font-size: 1.1rem;
+      }
+
+      .mode-toggle {
+        display: flex;
+        background: #f8f9fa;
+        border-radius: 15px;
+        padding: 5px;
+        margin-bottom: 30px;
+        gap: 5px;
+      }
+
+      .mode-btn {
+        flex: 1;
+        padding: 12px 20px;
+        border: none;
+        border-radius: 10px;
+        background: transparent;
+        color: #666;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.3s ease;
+      }
+
+      .mode-btn.active {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white;
+        box-shadow: 0 4px 15px rgba(102, 126, 234, 0.3);
+      }
+
+      .mode-btn:hover:not(.active) {
+        background: #e9ecef;
+        color: #333;
       }
 
       .upload-area {
@@ -84,6 +116,33 @@
         font-size: 0.9rem;
       }
 
+      .meeting-id-area {
+        background: #f8f9ff;
+        border: 2px solid #667eea;
+        border-radius: 15px;
+        padding: 30px;
+        text-align: center;
+        margin-bottom: 30px;
+      }
+
+      .meeting-id-icon {
+        font-size: 3rem;
+        color: #667eea;
+        margin-bottom: 15px;
+      }
+
+      .meeting-id-text {
+        font-size: 1.1rem;
+        color: #333;
+        margin-bottom: 10px;
+      }
+
+      .meeting-id-subtext {
+        color: #666;
+        font-size: 0.9rem;
+        margin-bottom: 20px;
+      }
+
       .file-input {
         display: none;
       }
@@ -122,7 +181,7 @@
         min-height: 100px;
       }
 
-      .upload-btn {
+      .submit-btn {
         background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
         color: white;
         border: none;
@@ -135,12 +194,12 @@
         width: 100%;
       }
 
-      .upload-btn:hover {
+      .submit-btn:hover {
         transform: translateY(-2px);
         box-shadow: 0 10px 20px rgba(102, 126, 234, 0.3);
       }
 
-      .upload-btn:disabled {
+      .submit-btn:disabled {
         background: #ccc;
         cursor: not-allowed;
         transform: none;
@@ -263,6 +322,10 @@
         text-decoration: underline;
       }
 
+      .hidden {
+        display: none !important;
+      }
+
       @media (max-width: 768px) {
         .container {
           padding: 20px;
@@ -285,14 +348,32 @@
   <body>
     <div class="container">
       <div class="header">
-        <h1>🎥 Video Upload</h1>
+        <h1>🎥 Content Generation</h1>
         <p>
-          Upload your Zoom meeting video to generate blog posts and social media
-          content
+          Upload a video or enter a meeting ID to generate blog posts and social
+          media content
         </p>
       </div>
 
-      <form id="uploadForm">
+      <div class="mode-toggle">
+        <button
+          class="mode-btn active"
+          id="videoModeBtn"
+          onclick="switchMode('video')"
+        >
+          📹 Video Upload
+        </button>
+        <button
+          class="mode-btn"
+          id="meetingModeBtn"
+          onclick="switchMode('meeting')"
+        >
+          🆔 Meeting ID
+        </button>
+      </div>
+
+      <!-- Video Upload Form -->
+      <form id="videoUploadForm">
         <div class="upload-area" id="uploadArea">
           <div class="upload-icon">📁</div>
           <div class="upload-text">Drop your video file here</div>
@@ -325,10 +406,10 @@
         </div>
 
         <div class="form-group">
-          <label for="meetingTitle">Meeting Title *</label>
+          <label for="videoMeetingTitle">Meeting Title *</label>
           <input
             type="text"
-            id="meetingTitle"
+            id="videoMeetingTitle"
             name="title"
             required
             placeholder="Enter meeting title"
@@ -336,19 +417,19 @@
         </div>
 
         <div class="form-group">
-          <label for="meetingDescription">Description</label>
+          <label for="videoMeetingDescription">Description</label>
           <textarea
-            id="meetingDescription"
+            id="videoMeetingDescription"
             name="description"
             placeholder="Brief description of the meeting"
           ></textarea>
         </div>
 
         <div class="form-group">
-          <label for="organizationId">Organization ID *</label>
+          <label for="videoOrganizationId">Organization ID *</label>
           <input
             type="text"
-            id="organizationId"
+            id="videoOrganizationId"
             name="organizationId"
             required
             placeholder="Enter your organization ID"
@@ -366,8 +447,47 @@
           />
         </div>
 
-        <button type="submit" class="upload-btn" id="uploadBtn">
-          <span id="uploadBtnText">🚀 Start Processing</span>
+        <button type="submit" class="submit-btn" id="videoUploadBtn">
+          <span id="videoUploadBtnText">🚀 Start Processing</span>
+        </button>
+      </form>
+
+      <!-- Meeting ID Form -->
+      <form id="meetingIdForm" class="hidden">
+        <div class="meeting-id-area">
+          <div class="meeting-id-icon">🆔</div>
+          <div class="meeting-id-text">Enter Meeting ID</div>
+          <div class="meeting-id-subtext">
+            Provide a meeting ID to fetch transcript from Supabase and generate
+            content
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="meetingId">Meeting ID *</label>
+          <input
+            type="text"
+            id="meetingId"
+            name="meetingId"
+            required
+            placeholder="Enter the meeting ID from Supabase"
+          />
+        </div>
+
+        <div class="form-group">
+          <label for="meetingIdOrganizationId">Organization ID *</label>
+          <input
+            type="text"
+            id="meetingIdOrganizationId"
+            name="organizationId"
+            required
+            placeholder="Enter your organization ID"
+            value="123e4567-e89b-12d3-a456-426614174000"
+          />
+        </div>
+
+        <button type="submit" class="submit-btn" id="meetingIdBtn">
+          <span id="meetingIdBtnText">🚀 Generate Content</span>
         </button>
       </form>
 
@@ -375,7 +495,7 @@
         <div class="progress-bar">
           <div class="progress-fill" id="progressFill"></div>
         </div>
-        <div class="progress-text" id="progressText">Uploading...</div>
+        <div class="progress-text" id="progressText">Processing...</div>
       </div>
 
       <div class="status-container" id="statusContainer"></div>
@@ -388,17 +508,52 @@
     </div>
 
     <script>
+      let currentMode = "video";
+
+      // Mode switching
+      function switchMode(mode) {
+        currentMode = mode;
+
+        // Update button states
+        document
+          .getElementById("videoModeBtn")
+          .classList.toggle("active", mode === "video");
+        document
+          .getElementById("meetingModeBtn")
+          .classList.toggle("active", mode === "meeting");
+
+        // Show/hide forms
+        document
+          .getElementById("videoUploadForm")
+          .classList.toggle("hidden", mode !== "video");
+        document
+          .getElementById("meetingIdForm")
+          .classList.toggle("hidden", mode !== "meeting");
+
+        // Reset forms and status
+        resetForms();
+      }
+
+      function resetForms() {
+        // Reset video form
+        document.getElementById("videoUploadForm").reset();
+        document.getElementById("fileInfo").style.display = "none";
+
+        // Reset meeting ID form
+        document.getElementById("meetingIdForm").reset();
+
+        // Hide status and progress
+        hideStatus();
+        document.getElementById("progressContainer").style.display = "none";
+        document.getElementById("dashboardLink").style.display = "none";
+      }
+
+      // Video upload functionality
       const uploadArea = document.getElementById("uploadArea");
       const fileInput = document.getElementById("videoFile");
-      const uploadForm = document.getElementById("uploadForm");
-      const uploadBtn = document.getElementById("uploadBtn");
-      const uploadBtnText = document.getElementById("uploadBtnText");
-      const progressContainer = document.getElementById("progressContainer");
-      const progressFill = document.getElementById("progressFill");
-      const progressText = document.getElementById("progressText");
-      const statusContainer = document.getElementById("statusContainer");
-      const fileInfo = document.getElementById("fileInfo");
-      const dashboardLink = document.getElementById("dashboardLink");
+      const videoUploadForm = document.getElementById("videoUploadForm");
+      const videoUploadBtn = document.getElementById("videoUploadBtn");
+      const videoUploadBtnText = document.getElementById("videoUploadBtnText");
 
       // Drag and drop functionality
       uploadArea.addEventListener("dragover", (e) => {
@@ -452,7 +607,7 @@
         document.getElementById("fileType").textContent = file.type;
         document.getElementById("fileDuration").textContent = "Processing...";
 
-        fileInfo.style.display = "block";
+        document.getElementById("fileInfo").style.display = "block";
 
         // Try to get video duration
         const video = document.createElement("video");
@@ -464,6 +619,136 @@
         };
         video.src = URL.createObjectURL(file);
       }
+
+      // Meeting ID form
+      const meetingIdForm = document.getElementById("meetingIdForm");
+      const meetingIdBtn = document.getElementById("meetingIdBtn");
+      const meetingIdBtnText = document.getElementById("meetingIdBtnText");
+
+      // Video upload form submission
+      videoUploadForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+
+        const formData = new FormData();
+        const videoFile = fileInput.files[0];
+
+        if (!videoFile) {
+          showStatus("Please select a video file.", "error");
+          return;
+        }
+
+        formData.append("video", videoFile);
+        formData.append(
+          "meeting_title",
+          document.getElementById("videoMeetingTitle").value
+        );
+        formData.append(
+          "meeting_description",
+          document.getElementById("videoMeetingDescription").value
+        );
+        formData.append(
+          "organization_id",
+          document.getElementById("videoOrganizationId").value
+        );
+        formData.append(
+          "zoom_meeting_id",
+          document.getElementById("zoomMeetingId").value
+        );
+
+        // Disable form and show progress
+        videoUploadBtn.disabled = true;
+        videoUploadBtnText.innerHTML =
+          '<span class="loading"></span>Processing...';
+        document.getElementById("progressContainer").style.display = "block";
+        hideStatus();
+
+        try {
+          const response = await fetch("/api/upload", {
+            method: "POST",
+            body: formData,
+          });
+
+          const result = await response.json();
+
+          if (response.ok) {
+            showStatus(
+              `✅ Video uploaded successfully! Meeting ID: ${result.data.meeting_id}`,
+              "success"
+            );
+            document.getElementById("progressFill").style.width = "100%";
+            document.getElementById("progressText").textContent =
+              "Upload completed!";
+            document.getElementById("dashboardLink").style.display = "inline";
+          } else {
+            throw new Error(result.error || "Upload failed");
+          }
+        } catch (error) {
+          showStatus(`❌ Error: ${error.message}`, "error");
+          document.getElementById("progressFill").style.width = "0%";
+          document.getElementById("progressText").textContent = "Upload failed";
+        } finally {
+          videoUploadBtn.disabled = false;
+          videoUploadBtnText.textContent = "🚀 Start Processing";
+        }
+      });
+
+      // Meeting ID form submission
+      meetingIdForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+
+        const meetingId = document.getElementById("meetingId").value;
+        const organizationId = document.getElementById(
+          "meetingIdOrganizationId"
+        ).value;
+
+        if (!meetingId) {
+          showStatus("Please enter a meeting ID.", "error");
+          return;
+        }
+
+        // Disable form and show progress
+        meetingIdBtn.disabled = true;
+        meetingIdBtnText.innerHTML =
+          '<span class="loading"></span>Processing...';
+        document.getElementById("progressContainer").style.display = "block";
+        hideStatus();
+
+        try {
+          const response = await fetch("/api/process-meeting", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              meeting_id: meetingId,
+              organization_id: organizationId,
+            }),
+          });
+
+          const result = await response.json();
+
+          if (response.ok) {
+            showStatus(
+              `✅ Content generation started! Meeting ID: ${result.data.meeting_id}`,
+              "success"
+            );
+            document.getElementById("progressFill").style.width = "100%";
+            document.getElementById("progressText").textContent =
+              "Processing completed!";
+            document.getElementById("dashboardLink").style.display = "inline";
+          } else {
+            throw new Error(result.error || "Processing failed");
+          }
+        } catch (error) {
+          showStatus(`❌ Error: ${error.message}`, "error");
+          document.getElementById("progressFill").style.width = "0%";
+          document.getElementById("progressText").textContent =
+            "Processing failed";
+        } finally {
+          meetingIdBtn.disabled = false;
+          meetingIdBtnText.textContent = "🚀 Generate Content";
+        }
+      });
 
       function formatFileSize(bytes) {
         if (bytes === 0) return "0 Bytes";
@@ -488,94 +773,15 @@
         }
       }
 
-      uploadForm.addEventListener("submit", async (e) => {
-        e.preventDefault();
-
-        const formData = new FormData();
-        const videoFile = fileInput.files[0];
-
-        if (!videoFile) {
-          showStatus("Please select a video file.", "error");
-          return;
-        }
-
-        formData.append("video", videoFile);
-        formData.append(
-          "meeting_title",
-          document.getElementById("meetingTitle").value
-        );
-        formData.append(
-          "meeting_description",
-          document.getElementById("meetingDescription").value
-        );
-        formData.append(
-          "organization_id",
-          document.getElementById("organizationId").value
-        );
-        formData.append(
-          "zoom_meeting_id",
-          document.getElementById("zoomMeetingId").value
-        );
-
-        // Disable form and show progress
-        uploadBtn.disabled = true;
-        uploadBtnText.innerHTML = '<span class="loading"></span>Processing...';
-        progressContainer.style.display = "block";
-        hideStatus();
-
-        try {
-          const response = await fetch("/api/upload", {
-            method: "POST",
-            body: formData,
-          });
-
-          const result = await response.json();
-
-          if (response.ok) {
-            showStatus(
-              `✅ Video uploaded successfully! Meeting ID: ${result.data.meeting_id}`,
-              "success"
-            );
-            progressFill.style.width = "100%";
-            progressText.textContent = "Upload completed!";
-            dashboardLink.style.display = "inline";
-
-            // Reset form
-            uploadForm.reset();
-            fileInfo.style.display = "none";
-          } else {
-            throw new Error(result.error || "Upload failed");
-          }
-        } catch (error) {
-          showStatus(`❌ Error: ${error.message}`, "error");
-          progressFill.style.width = "0%";
-          progressText.textContent = "Upload failed";
-        } finally {
-          uploadBtn.disabled = false;
-          uploadBtnText.textContent = "🚀 Start Processing";
-        }
-      });
-
       function showStatus(message, type) {
+        const statusContainer = document.getElementById("statusContainer");
         statusContainer.textContent = message;
         statusContainer.className = `status-container status-${type}`;
         statusContainer.style.display = "block";
       }
 
       function hideStatus() {
-        statusContainer.style.display = "none";
-      }
-
-      // Simulate progress for better UX
-      function simulateProgress() {
-        let progress = 0;
-        const interval = setInterval(() => {
-          progress += Math.random() * 15;
-          if (progress > 90) progress = 90;
-          progressFill.style.width = progress + "%";
-          progressText.textContent = `Uploading... ${Math.round(progress)}%`;
-        }, 500);
-        return interval;
+        document.getElementById("statusContainer").style.display = "none";
       }
     </script>
   </body>
