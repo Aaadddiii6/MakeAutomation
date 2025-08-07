@@ -213,15 +213,14 @@ class WebhookService:
         """
         try:
             blog_data = {
-                'id': data.get('blog_id'),
                 'meeting_id': meeting_id,
                 'title': data.get('title', ''),
                 'content': data.get('content', ''),
                 'summary': data.get('summary', ''),
-                'keywords': data.get('keywords', []),
-                'facebook_post_status': 'pending',
                 'created_at': data.get('created_at')
             }
+            if data.get('blog_id'):
+                blog_data['id'] = data.get('blog_id')
             
             # Store blog post
             blog_post = await self._store_blog_post(blog_data)
